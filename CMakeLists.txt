@@ -1,0 +1,62 @@
+cmake_minimum_required(VERSION 3.24)
+project(FreeIDEVimPlugin VERSION 0.1.1 LANGUAGES CXX)
+
+option(VIM_BUILD_PLUGIN "Build the desktop native plugin package" ON)
+option(VIM_BUILD_TESTS "Build independent fake-session tests" OFF)
+option(VIM_BUILD_UI_TESTS "Build native windowless tests of the actual plugin settings page" OFF)
+set(FREEIDE_PLUGIN_SDK "" CACHE PATH "Exact unpublished next FreeIDE SDK export for the selected configuration")
+set(HUXERUI_HOME "$ENV{HUXERUI_HOME}" CACHE PATH "Matching HuxerUI SDK directory")
+
+# Never silently fall back to private FreeIDE source headers or the published 0.1.0 SDK.
+foreach(header IN ITEMS freeide_editor.h freeide_status_bar.h freeide_settings_page.h freeide_contract_identity.h)
+    if(NOT EXISTS "${FREEIDE_PLUGIN_SDK}/${header}")
+        message(FATAL_ERROR "FREEIDE_PLUGIN_SDK must be the next SDK export containing ${header}; published FreeIDE SDK 0.1.0 does not provide these contracts.")
+    endif()
+endforeach()
+
+if(VIM_BUILD_PLUGIN)
+    if(ANDROID OR NOT WIN32 OR NOT MSVC OR NOT CMAKE_CXX_COMPILER_ARCHITECTURE_ID STREQUAL "x64")
+        message(FATAL_ERROR "Initial Plugin-Vim package supports Windows x64 MSVC ABI only. Android is unsupported; macOS/Linux await host enablement.")
+    endif()
+    find_package(HuxerUI CONFIG REQUIRED COMPONENTS shared HINTS "${HUXERUI_HOME}")
+    foreach(sdk_file IN ITEMS PluginKit.cmake cpp-abi.txt LICENSE-Lib-PluginKit.txt)
+        if(NOT EXISTS "${FREEIDE_PLUGIN_SDK}/${sdk_file}")
+            message(FATAL_ERROR "Incomplete next FreeIDE SDK: missing ${sdk_file}")
+        endif()
+    endforeach()
+    include("${FREEIDE_PLUGIN_SDK}/PluginKit.cmake")
+    add_library(freeide-vim MODULE src/vim_plugin.cpp src/vim_engine.cpp src/vim_config.cpp)
+    target_compile_features(freeide-vim PRIVATE cxx_std_20)
+    hpk_add_plugin(freeide-vim MANIFEST plugin.json.in)
+    file(READ "${FREEIDE_PLUGIN_SDK}/cpp-abi.txt" freeide_plugin_abi)
+    string(STRIP "${freeide_plugin_abi}" freeide_plugin_abi)
+    target_compile_definitions(freeide-vim PRIVATE "FREEIDE_EXPECTED_PLUGIN_ABI=\"${freeide_plugin_abi}\"")
+    get_target_property(package_directory freeide-vim HPK_PACKAGE_DIRECTORY)
+    configure_file(LICENSE "${CMAKE_CURRENT_BINARY_DIR}/notices/LICENSE" COPYONLY)
+    configure_file("${FREEIDE_PLUGIN_SDK}/LICENSE-Lib-PluginKit.txt" "${CMAKE_CURRENT_BINARY_DIR}/notices/LICENSE-Lib-PluginKit.txt" COPYONLY)
+    add_custom_target(freeide-vim-notices
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${package_directory}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/notices/LICENSE" "${package_directory}/LICENSE"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${CMAKE_CURRENT_BINARY_DIR}/notices/LICENSE-Lib-PluginKit.txt" "${package_directory}/LICENSE-Lib-PluginKit.txt"
+        VERBATIM)
+    add_dependencies(freeide-vim-package freeide-vim-notices)
+endif()
+
+if(VIM_BUILD_TESTS)
+    if(NOT TARGET HuxerUI::huxerui)
+        find_package(HuxerUI CONFIG REQUIRED HINTS "${HUXERUI_HOME}")
+    endif()
+    enable_testing()
+    add_executable(vim-tests tests/vim_tests.cpp src/vim_engine.cpp src/vim_config.cpp)
+    target_compile_features(vim-tests PRIVATE cxx_std_20)
+    target_include_directories(vim-tests PRIVATE src "${FREEIDE_PLUGIN_SDK}")
+    # These tests use only public types/headers, no editor or host implementation.
+    get_target_property(huxerui_includes HuxerUI::huxerui INTERFACE_INCLUDE_DIRECTORIES)
+    target_include_directories(vim-tests PRIVATE ${huxerui_includes})
+    add_test(NAME vim-engine-config COMMAND vim-tests)
+endif()
+
+if(VIM_BUILD_UI_TESTS)
+    enable_testing()
+    add_subdirectory(tests/ui)
+endif()

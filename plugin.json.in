@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "freeide.vim",
+  "version": "@PROJECT_VERSION@",
+  "target": "@package_target@",
+  "execution_modes": ["in_process"],
+  "cpp_abi": "@cpp_abi@",
+  "extensions": [
+    {
+      "point": "freeide.editor-extensions",
+      "metadata": { "id": "vim", "title": "Vim editing" }
+    },
+    {
+      "point": "freeide.settings-pages",
+      "metadata": { "id": "vim", "title": "Vim", "keywords": ["vim", "modal", "keyboard", "keybindings"] }
+    }
+  ]
+}
