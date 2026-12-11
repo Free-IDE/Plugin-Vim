@@ -19,6 +19,12 @@ if(NOT TARGET HuxerUI::PluginKit)
     add_library(vim-ui-pluginkit UNKNOWN IMPORTED)
     set_target_properties(vim-ui-pluginkit PROPERTIES IMPORTED_LOCATION "${VIM_UI_PLUGINKIT_LIBRARY}")
     target_link_libraries(vim-ui-pluginkit INTERFACE HuxerUI::huxerui)
+    # A manually imported static runtime cannot propagate its archive dependencies.
+    # Supply its exact matching link libraries explicitly for this test runner only.
+    set(VIM_UI_ARCHIVE_LIBRARIES "" CACHE STRING "Semicolon-separated matching archive runtime dependencies for native UI tests only")
+    if(VIM_UI_ARCHIVE_LIBRARIES)
+        target_link_libraries(vim-ui-pluginkit INTERFACE ${VIM_UI_ARCHIVE_LIBRARIES})
+    endif()
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_package(OpenSSL REQUIRED COMPONENTS Crypto)
         find_package(Threads REQUIRED)

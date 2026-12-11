@@ -1,89 +1,106 @@
 # Plugin-Vim
 
-An independent native FreeIDE plugin with per-editor Normal, Insert, and character Visual modes, plus a registered HuxerUI settings page. Vim is enabled by default. This is a focused MVP, not a full Vim implementation.
+Plugin-Vim **0.2.0** adds per-editor Normal, Insert, and character Visual modes to FreeIDE, with an editable HuxerUI settings page and a clickable mode status item. Vim is enabled by default. This is a focused MVP, not full Vim compatibility.
 
-**Requires the unpublished next FreeIDE plugin SDK with editor-extension contract v3, `freeide_status_bar.h`, and the corresponding updated desktop host. The released FreeIDE SDK 0.1.0 lacks the editor/settings contracts, and earlier v1/v2 editor-extension preview builds lack the current status popup ABI; neither can build or run this plugin. Rebuild earlier preview packages against the updated SDK.** There is no compatible released SDK version to download yet. No host or CodeEditor implementation is linked into this project.
+This release requires the matching **FreeIDE 0.2.0 host and SDK export**, editor-extension contract v3, status-bar and settings-page contracts, and shared HuxerUI 0.5.5 with the same build configuration and C++ ABI. Until that SDK is exported, there is no supported older SDK substitute. The native editor contract remains v3; the distribution change does not introduce an editor ABI revision.
 
-The initial native package target is **Windows x64 with the MSVC C++ ABI**, using shared HuxerUI 0.5.5 and the matching FreeIDE SDK build/configuration. Linux and macOS packages await explicit FreeIDE desktop host enablement and validation. Android is unsupported and no Android artifact is produced.
+Distribution uses upstream PluginKit **`.hpk` bundles only**. Old `.fpk` packages and earlier FreeIDE hosts are unsupported. Rebuild from source against the new SDK; there is no old-package fallback or conversion path. Existing historical release artifacts are not modified.
 
-## Feature matrix
+The initial distribution target is **Windows x64, MSVC C++ ABI**. Linux and macOS packages await explicit desktop host enablement and validation. Android is unsupported. Production builds depend only on the exported FreeIDE plugin SDK and matching HuxerUI SDK, with no host, CodeEditor, private headers, or archive libraries linked into the plugin.
 
-Bindings below are defaults. All normal actions have editable fields in Settings → Vim.
+## Implemented behavior
 
-| Area | Implemented behavior |
+All normal actions have editable bindings in Settings → Vim. These are the defaults:
+
+| Area | Behavior |
 | --- | --- |
-| Modes | Normal on attachment, `i/a/I/A/o/O` enter Insert, `v` toggles character Visual, Escape returns to Normal |
-| Status bar | Per-editor `NORMAL` / `INSERT` / `VISUAL` item, left side at priority 100; click opens checked **Enable Vim mode** / **Disable Vim mode** actions. `Vim: OFF` remains clickable so Vim can be enabled again |
-| Character/line motions | `h/j/k/l`, arrows, `0`, `^`, `$`, Home/End; logical lines, no soft-wrap navigation |
-| Word motions | `w/b/e`; ASCII word/punctuation classes, non-ASCII characters treated as word characters |
-| Document motions | `gg`, `G`, `Ngg`, `NG` |
-| Counts | Motions, delete/yank operators and operator motions multiply (`2d3w`), `x`, `dd`, `yy`, `p`, undo/redo; capped at 10,000 |
-| Operators | `d` and `y` with supported motions; repeated operator (`dd`, `yy`) handles logical lines; final `w` on a line's last word preserves the line break |
-| Editing | `x`, `dd`, `dw`, internal character/line registers, `p` after cursor/current line, `u`, Ctrl+R |
-| Visual | Inclusive character selection, supported motions, `d` and `y`, forward/backward selections |
-| Input | Unknown unmodified printable and editing keys are consumed in Normal/Visual; mode-entry keys never insert themselves. Insert delegates native input except Escape |
-| IME | Normal disables native text input. Escape cancels composition through the façade before leaving Insert |
+| Modes | Normal on attachment; `i/a/I/A/o/O` enter Insert; `v` toggles character Visual; Escape returns to Normal |
+| Status | Per-editor `NORMAL` / `INSERT` / `VISUAL`, left side at priority 100; click for checked Enable/Disable Vim mode actions; `Vim: OFF` stays clickable |
+| Motions | `h/j/k/l`, arrows, `0`, `^`, `$`, Home/End; `w/b/e`; `gg`, `G`, `Ngg`, `NG`; logical lines without soft-wrap navigation |
+| Counts | Motions, delete/yank operators and operator motions multiply (`2d3w`); `x`, `dd`, `yy`, `p`, undo/redo; capped at 10,000 |
+| Operators | `d`/`y` with supported motions; doubled operator handles logical lines; final `w` on a line's last word preserves the line break |
+| Editing | `x`, `dd`, `dw`, private character/line registers, `p` after cursor/current line, `u`, Ctrl+R |
+| Visual | Inclusive character selection, supported motions, `d`/`y`, forward and backward selections |
+| Input and IME | Normal/Visual consume unknown unmodified printable and editing keys; Insert delegates native input except Escape; Normal disables native text input; Escape cancels composition through the façade |
 | Host shortcuts | Ctrl+S and Meta shortcuts pass through; Ctrl+R belongs to Vim in Normal/Visual by default |
-| Undo | Each Vim delete/paste/open command calls Replace once, giving one host undo step. Native Insert undo grouping belongs to the editor |
-| Unicode | UTF-8 text, UTF-16 coordinates; no surrogate splitting; common combining mark blocks, variation selectors, emoji modifiers, ZWJ sequences and regional-indicator pairs kept together; CR, LF and CRLF recognized as logical line breaks, including mixed documents |
-| Safety/lifetime | Read-only edit attempts reject; detached façades are inert; separate modes, pending counts and registers per mount |
-| Settings | Enable toggle, all action fields, validation, reset draft, save/reload errors, atomic private persistence; every mounted editor receives changes immediately |
+| Undo | One Replace call per Vim delete/paste/open command; native Insert undo grouping belongs to the host |
+| Unicode | UTF-8 strings and UTF-16 coordinates; scalar-safe movement; supported combining marks, variation selectors, emoji modifiers, ZWJ sequences and regional-indicator pairs; CR/LF/CRLF logical breaks |
+| Lifetime | Read-only edits reject; detached façades and stale status callbacks are inert; mode, pending counts and registers are isolated per mount |
+| Settings | Enable toggle, action fields, validation, reset draft, save/reload errors, atomic private persistence and immediate updates to all mounted editors |
 
-Not implemented: `:` commands, search, macros, registers selected by name, system clipboard integration, dot repeat, text objects, change/replace operators, block/line Visual, full Unicode word/grapheme segmentation, preferred vertical columns, Vim indentation, or full Vim compatibility. Counts before Insert/open/Visual entry are consumed but do not repeat insertion. Paste is limited to 16 MiB. Registers are private per editor and do not alter the clipboard.
+Word motions use ASCII word/punctuation classes and treat non-ASCII characters as word characters. Full Unicode word/grapheme segmentation is not implemented. Other omissions include `:` commands, search, macros, named registers, clipboard integration, dot repeat, text objects, change/replace operators, block/line Visual mode, preferred vertical columns and Vim indentation. Counts before Insert/open/Visual entry are consumed without repeating insertion. Paste is limited to 16 MiB. Registers do not change the system clipboard.
 
 ## Settings and persistence
 
-The registered page uses real HuxerUI TextField, Switch and Button components inside a ScrollView. Edit a draft and press **Save** to validate, atomically replace the private configuration, and publish it to all editor instances. **Reset defaults** changes the draft; press Save to persist. **Reload saved** reloads the private file and reports malformed or inaccessible data without replacing the current valid configuration.
+Settings → Vim uses actual HuxerUI TextField, Switch and Button components in a ScrollView. Edit the draft and press **Save** to validate, atomically replace the private configuration, and publish it to every editor instance. **Reset defaults** changes the draft until saved. **Reload saved** discards draft changes and reports malformed/inaccessible data while retaining the last valid configuration.
 
-Bindings accept a printable ASCII character, a repeated character sequence such as `gg`, or `<C-r>`. Delete and yank operators require single-character bindings; repeat that assigned key for line operations. Digits 1–9 remain count prefixes and `0` remains line start. Duplicate bindings, sequence-prefix conflicts and doubled-operator conflicts are rejected. Escape is fixed. Other Ctrl/Alt/Meta shortcuts remain available to the host.
+Bindings accept a printable ASCII character, a repeated sequence such as `gg`, or `<C-r>`. Delete/yank require single-character bindings; doubling that key performs the line operation. Digits 1–9 remain counts, `0` remains line start, and Escape is fixed. Duplicate bindings, sequence-prefix conflicts and doubled-operator conflicts are rejected. Other Ctrl/Alt/Meta shortcuts remain available to the host.
 
-Configuration is stored as `vim.conf` under **PluginContext::DataDirectory**, never the project directory. The stable UTF-8 format starts with `freeide-vim=1`, followed by `enabled=1` or `enabled=0` and sorted action-ID/key pairs. A missing file uses defaults; an invalid file reports an error and retains the current valid configuration. Saves write a sibling temporary file and atomically rename/replace it (Windows uses MoveFileExW with replace/write-through). This provides atomic replacement, not a guarantee against every power-loss scenario. The store is UI-thread-only, shared by normalized absolute data-directory path; settings callbacks retain their model safely while mounted.
+The private `vim.conf` lives under `PluginContext::DataDirectory`, never the workspace. Its stable UTF-8 format starts with `freeide-vim=1`, then `enabled=1` or `enabled=0` and sorted action-ID/key pairs. A missing file uses defaults. Saves write a sibling temporary file and atomically replace the destination (MoveFileExW with replace/write-through on Windows); this does not guarantee durability through every power-loss scenario.
 
-The mode status item uses the public editor-scoped status registration API with local identity `mode`. Clicking it opens a popup with checked **Enable Vim mode** and **Disable Vim mode** choices, including when Vim is off. A choice atomically saves the shared preference; failures preserve the previous state and appear in the tooltip. It changes Vim's enabled preference rather than entering Insert. Read-only documents can change this preference without editing text. Callback copies become inert after detach, reattachment, or destruction, and live registrations are removed on detach.
+The UI-thread-only store is shared by normalized absolute data-directory path. Save/reload notifies weak editor subscriptions, clears partial commands and Visual state, updates menu checks, and enters Normal or restores native input when disabled. Observers are copied before iteration and unsubscribed on detach. Recursive persistence during notification is rejected.
 
-A successful configuration save or reload immediately notifies all mounted editors on the UI thread, clears partial commands/Visual state, updates menu checkmarks, and enters Normal (or restores ordinary native input when disabled). Weak subscriptions expire with their editor mount, and copied notification lists permit safe unsubscription during callbacks. This makes toggling and remapping take effect without reopening documents. Normal/Visual typing suppression is owned by the façade and restored on detach.
+The public editor-scoped status registration has local identity `mode`. Its checked popup choices change the shared enabled preference, including on read-only documents. Save failure retains the old preference and appears in the tooltip. Callback copies become inert after detach, reattachment, or destruction; live registrations are removed on detach.
 
-## Standalone Windows build
+## Standalone Windows build and bundle
 
-Export the next SDK from the updated host first, then use that exact directory. Do not patch in private host headers or substitute published SDK 0.1.0. The CMake configuration fails early for incomplete exports and unsupported plugin targets.
+First obtain the complete matching FreeIDE 0.2.0 SDK export. It must contain the public editor/status/settings headers, `PluginKit.cmake`, `PluginKitHostTool.cmake`, `cpp-abi.txt`, PluginKit license, and SDK-root `hpk.exe` (or native `hpk` for a native non-Windows test SDK). CMake rejects incomplete exports. Do not patch in host headers or use older SDK files.
 
 ```sh
 cmake -S . -B build-windows -G Ninja \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_TOOLCHAIN_FILE=/opt/codeeditor-windows/windows-x64.cmake \
   -DHUXERUI_HOME=/opt/huxerui-sdk/0.5.5-windows/huxerui-sdk-0.5.5-windows-x86_64 \
-  -DFREEIDE_PLUGIN_SDK=/tmp/freeide-main-win/plugin-sdk/FreeIDE/Release
+  -DFREEIDE_PLUGIN_SDK=/tmp/freeide-native-win-sdk/plugin-sdk/FreeIDE/Release
 cmake --build build-windows --target freeide-vim-package
 ```
 
-Create a local installable archive from the generated package directory:
+The toolchain path illustrates the local cross-build environment; on Windows use matching MSVC x64 tools. PluginKit stages a schema-1 directory package under `build-windows/packages/freeide-vim/Release`, selecting `windows-x86_64-msvc` and the SDK C++ ABI. The plugin embeds an exact ABI assertion. CMake stages MIT/PluginKit notices alongside the directory package; the upstream bundler currently selects only the manifest, library and supported resources, so distribute those notices as sidecar files with the `.hpk`.
+
+Use the **upstream native hpk tool** from that SDK to create the installable bundle:
 
 ```sh
 mkdir -p dist
-python3 /tmp/freeide-main-win/plugin-sdk/FreeIDE/Release/pack_fpk.py \
-  build-windows/packages/freeide-vim/Release \
-  dist/vim-0.1.1-windows-x86_64.fpk
+hpk bundle build-windows/packages/freeide-vim/Release \
+  --output dist/vim-0.2.0-windows-x86_64.hpk
+cmake -E copy_if_different build-windows/packages/freeide-vim/Release/LICENSE dist/LICENSE
+cmake -E copy_if_different build-windows/packages/freeide-vim/Release/LICENSE-Lib-PluginKit.txt dist/LICENSE-Lib-PluginKit.txt
 ```
 
-The toolchain path is an example of the local cross-build environment, not a project dependency; on Windows configure with the matching MSVC x64 toolchain. PluginKit packages the schema-1 manifest with `windows-x86_64-msvc` and the selected SDK C++ ABI. The build embeds an exact C++ ABI assertion and includes MIT and PluginKit notices. No FreeIDE host build, FetchContent, core libraries or private include paths are part of this plugin build.
+Here `hpk` means the SDK-root tool: invoke its full `hpk.exe` path on Windows, or through the environment's Windows executable runner when cross-building. Do not substitute a custom archive writer or an older packer. The tool creates the native bundle index and payload; this repository does not implement archive creation. Install the resulting `.hpk` in the matching FreeIDE 0.2.0 host.
 
 ## Tests
 
-The engine is pure C++ over the public EditorSession façade and HuxerUI key-event types. Fake-session tests exercise UTF-8/UTF-16 astral and combining motions, emoji sequences, word/line/document motions, counts and multiplied operators, internal linewise registers, one-step undo, native Insert delegation, Escape/composition, Visual selections, read-only rejection, separate mounts, detached façades, mode status updates/clicks/stale callbacks, duplicate/conflicting keys, toggle/live remapping, save/reload and error paths.
-
-Use a native desktop compiler and matching public SDK headers:
+The engine/config fake-session tests exercise Unicode motions, counts and multiplied operators, registers, one-step undo, native Insert delegation, composition cancellation, Visual selections, read-only rejection, separate mounts, detach safety, mode status callbacks, binding validation, live remapping, persistence and failure paths. Use a native compiler and matching public headers:
 
 ```sh
 cmake -S . -B build-tests -G Ninja \
   -DVIM_BUILD_PLUGIN=OFF -DVIM_BUILD_TESTS=ON \
   -DHUXERUI_HOME=/path/to/native/huxerui-sdk \
-  -DFREEIDE_PLUGIN_SDK=/path/to/exported/next/freeide-sdk
+  -DFREEIDE_PLUGIN_SDK=/path/to/exported/freeide-0.2.0-sdk
 cmake --build build-tests
 ctest --test-dir build-tests --output-on-failure
 ```
 
-Tests do not link the host, CodeEditor, or HuxerUI runtime; HuxerUI is used only to locate public headers. A Windows cross-build validates compilation/package generation, not interactive behavior. Interactive FreeIDE editor/IME and settings-page verification must be performed in the matching updated Windows host.
+These tests do not link a host, CodeEditor or HuxerUI runtime; HuxerUI only supplies public headers.
+
+Native windowless UI tests load the actual plugin/settings page through the matching public PluginKit runtime and shared HuxerUI testing SDK. They await manager-instance `InspectPackage` and `InstallPackage`, pass the returned `PackageApproval`, mount only after setup completes, and unmount before releasing the extension handle and awaiting shutdown. They cover defaults, editing bindings, toggle, validation failures, reload, reset and profile reopening.
+
+```sh
+cmake -S . -B build-ui-tests -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DVIM_BUILD_PLUGIN=OFF -DVIM_BUILD_UI_TESTS=ON \
+  -DHUXERUI_HOME=/path/to/native/shared-huxerui-testing-sdk \
+  -DFREEIDE_PLUGIN_SDK=/path/to/matching/native/freeide-sdk \
+  -DVIM_UI_PLUGINKIT_LIBRARY=/path/to/matching/public/pluginkit-runtime
+cmake --build build-ui-tests
+ctest --test-dir build-ui-tests --output-on-failure
+```
+
+When manually importing a static PluginKit runtime, pass its exact matching archive dependencies as a semicolon-separated `-DVIM_UI_ARCHIVE_LIBRARIES=...` list. This option links only the native UI test runner; production plugin builds do not use those libraries. An existing public `HuxerUI::PluginKit` target should propagate its own dependencies instead.
+
+The native UI fixture does not enable another distribution platform. Windows compilation/bundling and windowless tests do not prove interactive editor, IME, or settings behavior; perform those checks in the matching Windows host before claiming interactive verification.
 
 ## License
 
-MIT. The license text is copied unchanged from FreeIDE's actual MIT license, retaining its HuxerUI copyright. PluginKit's license is included in the native package from the selected SDK.
+MIT, retaining FreeIDE's HuxerUI copyright. Distribute the plugin's `LICENSE` and selected SDK's `LICENSE-Lib-PluginKit.txt` as sidecar legal assets with the native bundle. The upstream bundler does not preserve arbitrary package-root notice files.

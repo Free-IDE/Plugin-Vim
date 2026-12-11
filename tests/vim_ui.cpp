@@ -6,6 +6,7 @@
 #include <huxerui/testing/ui_test.h>
 
 #include <chrono>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -13,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using namespace huxerui;
@@ -29,11 +31,14 @@ struct Fixture {
     std::optional<ExtensionHandle<freeide::plugins::SettingsPage>> page;
     std::optional<TaskScope> tasks;
     std::optional<State<bool>> mounted;
+    bool ready = false;
+    std::exception_ptr setup_error;
 };
 Fixture* active = nullptr;
 View Root() {
     return Scope([]() -> View {
         if (!active->mounted->Get()) return Text("Settings closed");
+        if (!active->page) return Text("Loading settings");
         return (*active->page)->Content();
     });
 }
@@ -65,6 +70,17 @@ fs::path SavedFile(const fs::path& profile) {
     Check(result.has_value(), "Save must write vim.conf in the plugin profile");
     return *result;
 }
+template<class Predicate>
+void AwaitBackground(UiTest& ui, Predicate complete) {
+    // Package I/O uses real background threads; virtual-time PumpUntil can
+    // exhaust its budget before they receive a scheduler timeslice.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!complete()) {
+        Check(std::chrono::steady_clock::now() < deadline, "Timed out awaiting PluginKit background operation");
+        ui.Pump();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+}
 void Close(Fixture& fixture, UiTest& ui) {
     // Unmount callbacks before releasing the native extension handle.
     *fixture.mounted = false;
@@ -75,7 +91,7 @@ void Close(Fixture& fixture, UiTest& ui) {
         co_await fixture.manager->Shutdown();
         done = true;
     });
-    ui.PumpUntil([&] { return done; });
+    AwaitBackground(ui, [&] { return done; });
     fixture.manager.reset();
 }
 
@@ -85,23 +101,36 @@ void WithPage(const fs::path& profile, const File& package, bool install, Body b
     active = &fixture;
     const Application application(Root, {.show_debug_overlay = false,
         .application_hooks = {[&](ApplicationContext&) {
-            fixture.mounted.emplace(true);
+            fixture.mounted.emplace(false);
             fixture.tasks = UseApplicationTaskScope();
             fixture.manager = std::make_unique<PluginManager>(File(profile.string()), std::nullopt, *fixture.tasks);
             fixture.manager->RegisterExtensionPoint(freeide::plugins::EditorExtensions);
             fixture.manager->RegisterExtensionPoint(freeide::plugins::SettingsPages);
-            if (install) {
-                const auto inspected = PluginManager::InspectPackage(package);
-                Check(inspected.id == "freeide.vim", "Fixture must load the actual Vim package");
-                fixture.manager->InstallPackage(package, inspected.digest, {.mode = ExecutionMode::InProcess});
-            }
-            const auto candidates = fixture.manager->ListExtensions(freeide::plugins::SettingsPages);
-            Check(candidates.size() == 1, "Actual package must contribute one settings page");
-            fixture.page.emplace(fixture.manager->CreateExtension(freeide::plugins::SettingsPages, candidates.front()));
+            fixture.tasks->Launch([&]() -> Task<void> {
+                try {
+                    if (install) {
+                        const auto inspected = co_await fixture.manager->InspectPackage(package);
+                        Check(inspected.package.id == "freeide.vim", "Fixture must load the actual Vim package");
+                        Check(inspected.approval.has_value(), "Inspected Vim package must be approved for installation");
+                        co_await fixture.manager->InstallPackage(package, *inspected.approval,
+                            {.mode = ExecutionMode::InProcess});
+                    }
+                    const auto candidates = fixture.manager->ListExtensions(freeide::plugins::SettingsPages);
+                    Check(candidates.size() == 1, "Actual package must contribute one settings page");
+                    fixture.page.emplace(fixture.manager->CreateExtension(freeide::plugins::SettingsPages, candidates.front()));
+                    *fixture.mounted = true;
+                } catch (...) {
+                    fixture.setup_error = std::current_exception();
+                }
+                fixture.ready = true;
+            });
         }}});
     // The complete form is visible so every operation uses real pointer routing.
     UiTest ui(application, {.viewport = {1100.0F, 2600.0F}});
     try {
+        AwaitBackground(ui, [&] { return fixture.ready; });
+        if (fixture.setup_error) std::rethrow_exception(fixture.setup_error);
+        ui.Pump();
         body(ui);
     } catch (...) {
         Close(fixture, ui);
